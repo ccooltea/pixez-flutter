@@ -1,78 +1,82 @@
-import 'package:easy_refresh/easy_refresh.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:hooks_riverpod/hooks_riverpod.dart';
-import 'package:pixez/component/pixiv_image.dart';
-import 'package:pixez/er/leader.dart';
+import 'package:pixez/i18n.dart';
+import 'package:pixez/lighting/lighting_page.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
-import 'package:pixez/page/picture/illust_lighting_page.dart';
+import 'package:pixez/page/search/bookmark_count_filter.dart';
+import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
 
-class RecomMangaPage extends ConsumerStatefulWidget {
+class RecomMangaPage extends StatefulWidget {
   const RecomMangaPage({Key? key}) : super(key: key);
 
   @override
-  ConsumerState<RecomMangaPage> createState() => _RecomMangaPageState();
+  State<RecomMangaPage> createState() => _RecomMangaPageState();
 }
 
-class _RecomMangaPageState extends ConsumerState<RecomMangaPage> {
-  late final String _tag = '${identityHashCode(this)}';
-  EasyRefreshController controller = EasyRefreshController(
-    controlFinishLoad: true,
-    controlFinishRefresh: true,
+class _RecomMangaPageState extends State<RecomMangaPage> {
+  late final ApiForceSource _source = ApiForceSource(
+    futureGet: (bool e) => apiClient.getMangaRecommend(),
   );
+  BookmarkCountFilter _bookmarkFilter = BookmarkCountFilter.none;
 
-  LightingStore get _store => ref.read(lightingStoreProvider(_tag).notifier);
-
-  LightingState get _state => ref.watch(lightingStoreProvider(_tag));
-
-  @override
-  void initState() {
-    final notifier = ref.read(lightingStoreProvider(_tag).notifier);
-    notifier.easyRefreshController = controller;
-    notifier.bind(ApiSource(futureGet: () => apiClient.getMangaRecommend()));
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
+  void _showFilterSheet(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(8.0)),
+      ),
+      builder: (context) => BookmarkCountFilterSheet(
+        initialFilter: _bookmarkFilter,
+        onApply: (filter) {
+          setState(() {
+            _bookmarkFilter = filter;
+          });
+        },
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: Text("Manga")),
-      extendBody: true,
-      extendBodyBehindAppBar: true,
-      body: EasyRefresh(
-        controller: controller,
-        onLoad: () {
-          _store.fetchNext();
-        },
-        onRefresh: () {
-          _store.fetch();
-        },
-        child: Container(
-          child: _state.iStores.isEmpty
-              ? Container()
-              : ListView.builder(
-                  itemBuilder: (context, index) {
-                    final illust = _state.iStores[index];
-                    return Card(
-                      child: InkWell(
-                        onTap: () {
-                          Leader.push(
-                            context,
-                            IllustLightingPage(id: illust.id),
-                          );
-                        },
-                        child: PixivImage(illust.imageUrls.medium),
-                      ),
-                    );
-                  },
-                  itemCount: _state.iStores.length,
-                ),
-        ),
+      appBar: AppBar(
+        title: Text(I18n.of(context).manga),
+        actions: [
+          IconButton(
+            icon: Icon(
+              _bookmarkFilter.isActive
+                  ? Icons.filter_alt
+                  : Icons.filter_alt_outlined,
+              color: _bookmarkFilter.isActive ? colorScheme.primary : null,
+            ),
+            onPressed: () => _showFilterSheet(context),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          if (_bookmarkFilter.isActive)
+            BookmarkCountFilterChip(
+              filter: _bookmarkFilter,
+              padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
+              onTap: () => _showFilterSheet(context),
+              onClear: () {
+                setState(() {
+                  _bookmarkFilter = BookmarkCountFilter.none;
+                });
+              },
+            ),
+          Expanded(
+            child: LightingList(
+              source: _source,
+              filterKey: _bookmarkFilter,
+              autoFetchWhenFiltered: _bookmarkFilter.isActive,
+              filter: (illust) => _bookmarkFilter.matches(illust.totalBookmarks),
+            ),
+          ),
+        ],
       ),
     );
   }

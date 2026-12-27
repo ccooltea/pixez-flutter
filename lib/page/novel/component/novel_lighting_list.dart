@@ -32,18 +32,42 @@ import 'package:pixez/store/mute_store.dart';
 class NovelLightingList extends ConsumerStatefulWidget {
   final FutureGet futureGet;
   final bool? isNested;
+  final bool Function(Novel)? filter;
+  final Object? filterKey;
+  final bool autoFetchWhenFiltered;
 
-  const NovelLightingList({Key? key, required this.futureGet, this.isNested})
-    : super(key: key);
+  const NovelLightingList({
+    Key? key,
+    required this.futureGet,
+    this.isNested,
+    this.filter,
+    this.filterKey,
+    this.autoFetchWhenFiltered = false,
+  }) : super(key: key);
 
   @override
   _NovelLightingListState createState() => _NovelLightingListState();
 }
 
 class _NovelLightingListState extends ConsumerState<NovelLightingList> {
+  static const int _minFilteredItemsToFill = 6;
+  static const int _loadMoreTargetDelta = 4;
+  static const int _maxAutoFetchPagesPerBurst = 8;
+  static const Duration _autoFetchStepDelay = Duration(milliseconds: 150);
+
   late EasyRefreshController _easyRefreshController;
   late final String _tag = '${identityHashCode(this)}';
   late bool _isNested;
+  int _autoFetchEpoch = 0;
+  int? _runningAutoFetchEpoch;
+  Future<void>? _autoFetchTask;
+
+  bool get _isAutoFetching => _runningAutoFetchEpoch == _autoFetchEpoch;
+
+  NovelLightingStore get _store =>
+      ref.read(novelLightingStoreProvider(_tag).notifier);
+  NovelLightingState get _storeState =>
+      ref.read(novelLightingStoreProvider(_tag));
 
   @override
   void initState() {
@@ -53,10 +77,15 @@ class _NovelLightingListState extends ConsumerState<NovelLightingList> {
       controlFinishRefresh: true,
     );
     super.initState();
-    Future.microtask(() {
-      ref
-          .read(novelLightingStoreProvider(_tag).notifier)
-          .bind(widget.futureGet, controller: _easyRefreshController);
+    Future.microtask(() async {
+      if (!mounted) return;
+      final ok = await _store.bind(
+        widget.futureGet,
+        controller: _easyRefreshController,
+      );
+      if (ok && mounted) {
+        _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+      }
     });
   }
 
@@ -64,20 +93,227 @@ class _NovelLightingListState extends ConsumerState<NovelLightingList> {
   void didUpdateWidget(NovelLightingList oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.futureGet != widget.futureGet) {
-      ref
-          .read(novelLightingStoreProvider(_tag).notifier)
-          .bind(widget.futureGet, controller: _easyRefreshController);
+      _autoFetchEpoch++;
+      Future.microtask(() async {
+        if (!mounted) return;
+        final ok = await _store.bind(
+          widget.futureGet,
+          controller: _easyRefreshController,
+        );
+        if (ok && mounted) {
+          _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+        }
+      });
+    } else if (oldWidget.filterKey != widget.filterKey ||
+        oldWidget.autoFetchWhenFiltered != widget.autoFetchWhenFiltered) {
+      _autoFetchEpoch++;
+      if (widget.autoFetchWhenFiltered &&
+          widget.filter != null &&
+          _storeState.novels.isNotEmpty) {
+        Future.microtask(() {
+          if (mounted) {
+            _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+          }
+        });
+      }
     }
   }
 
   @override
   void dispose() {
+    _autoFetchEpoch++;
     _easyRefreshController.dispose();
     super.dispose();
   }
 
-  Widget _buildBody(BuildContext context, NovelLightingState state) {
-    ref.watch(muteStoreProvider);
+  List<Novel> _filteredNovels(NovelLightingState state) {
+    return state.novels.where((element) {
+      if (element.hateByUser()) return false;
+      if (widget.filter != null && !widget.filter!(element)) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  void _ensureFilteredItems({required int targetCount}) {
+    if (!widget.autoFetchWhenFiltered ||
+        widget.filter == null ||
+        !_store.hasMore ||
+        _filteredNovels(_storeState).length >= targetCount) {
+      return;
+    }
+    final epoch = ++_autoFetchEpoch;
+    final previousTask = _autoFetchTask;
+    _autoFetchTask = () async {
+      if (previousTask != null) {
+        await previousTask;
+      }
+      if (!mounted ||
+          epoch != _autoFetchEpoch ||
+          !widget.autoFetchWhenFiltered ||
+          !_store.hasMore) {
+        return;
+      }
+      if (_filteredNovels(_storeState).length >= targetCount) {
+        return;
+      }
+      setState(() {
+        _runningAutoFetchEpoch = epoch;
+      });
+      try {
+        var pagesFetched = 0;
+        while (pagesFetched < _maxAutoFetchPagesPerBurst &&
+            mounted &&
+            epoch == _autoFetchEpoch &&
+            widget.autoFetchWhenFiltered &&
+            _store.hasMore &&
+            _filteredNovels(_storeState).length < targetCount) {
+          pagesFetched++;
+          final ok = await _store.next(finishEasyRefresh: false);
+          if (!ok) {
+            break;
+          }
+          if (mounted &&
+              epoch == _autoFetchEpoch &&
+              widget.autoFetchWhenFiltered &&
+              _store.hasMore &&
+              _filteredNovels(_storeState).length < targetCount) {
+            await Future.delayed(_autoFetchStepDelay);
+          }
+        }
+      } finally {
+        if (mounted && _runningAutoFetchEpoch == epoch) {
+          setState(() {
+            _runningAutoFetchEpoch = null;
+          });
+        }
+      }
+    }();
+  }
+
+  Future<void> _handleRefresh() async {
+    _autoFetchEpoch++;
+    final ok = await _store.fetch();
+    if (ok && mounted) {
+      _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+    }
+  }
+
+  Future<void> _handleLoadMore() async {
+    if (!widget.autoFetchWhenFiltered || widget.filter == null) {
+      await _store.next();
+      return;
+    }
+    final beforeCount = _filteredNovels(_storeState).length;
+    final targetCount = beforeCount + _loadMoreTargetDelta;
+    final epoch = ++_autoFetchEpoch;
+    final previousTask = _autoFetchTask;
+    final task = () async {
+      if (previousTask != null) {
+        await previousTask;
+      }
+      if (!mounted) return;
+      if (epoch != _autoFetchEpoch) {
+        _easyRefreshController.finishLoad(IndicatorResult.success);
+        return;
+      }
+      if (!_store.hasMore) {
+        _easyRefreshController.finishLoad(IndicatorResult.noMore);
+        return;
+      }
+      setState(() {
+        _runningAutoFetchEpoch = epoch;
+      });
+      var ok = true;
+      try {
+        var pagesFetched = 0;
+        while (pagesFetched < _maxAutoFetchPagesPerBurst &&
+            mounted &&
+            epoch == _autoFetchEpoch &&
+            widget.autoFetchWhenFiltered &&
+            _store.hasMore &&
+            _filteredNovels(_storeState).length < targetCount) {
+          pagesFetched++;
+          ok = await _store.next(finishEasyRefresh: false);
+          if (!ok) {
+            break;
+          }
+          if (mounted &&
+              epoch == _autoFetchEpoch &&
+              widget.autoFetchWhenFiltered &&
+              _store.hasMore &&
+              _filteredNovels(_storeState).length < targetCount) {
+            await Future.delayed(_autoFetchStepDelay);
+          }
+        }
+      } finally {
+        if (mounted && _runningAutoFetchEpoch == epoch) {
+          setState(() {
+            _runningAutoFetchEpoch = null;
+          });
+        }
+      }
+      if (!mounted) return;
+      if (!ok) {
+        _easyRefreshController.finishLoad(IndicatorResult.fail);
+      } else if (!_store.hasMore) {
+        _easyRefreshController.finishLoad(IndicatorResult.noMore);
+      } else {
+        _easyRefreshController.finishLoad(IndicatorResult.success);
+      }
+    }();
+    _autoFetchTask = task;
+    await task;
+  }
+
+  Widget _buildFilteredEmptyContent(
+    BuildContext context,
+    NovelLightingState state,
+  ) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 64.0, horizontal: 24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: _isAutoFetching
+              ? [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16.0),
+                  Text(
+                    I18n.of(
+                      context,
+                    ).filtered_loading_more('${state.novels.length}'),
+                    textAlign: TextAlign.center,
+                  ),
+                ]
+              : [
+                  Text(
+                    I18n.of(
+                      context,
+                    ).filtered_no_matching_results('${state.novels.length}'),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (_store.hasMore) ...[
+                    const SizedBox(height: 16.0),
+                    OutlinedButton(
+                      onPressed: () => _ensureFilteredItems(
+                        targetCount: _minFilteredItemsToFill,
+                      ),
+                      child: Text(I18n.of(context).load_more),
+                    ),
+                  ],
+                ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBody(
+    BuildContext context,
+    NovelLightingState state,
+    List<Novel> novels,
+  ) {
     if (state.errorMessage != null) {
       return Container(
         child: Column(
@@ -93,9 +329,7 @@ class _NovelLightingListState extends ConsumerState<NovelLightingList> {
               ),
             ),
             TextButton(
-              onPressed: () {
-                ref.read(novelLightingStoreProvider(_tag).notifier).fetch();
-              },
+              onPressed: _handleRefresh,
               child: Text(I18n.of(context).retry),
             ),
             Padding(
@@ -106,13 +340,22 @@ class _NovelLightingListState extends ConsumerState<NovelLightingList> {
         ),
       );
     }
-    return _buildListBody(context, state);
+    return _buildListBody(context, state, novels);
   }
 
-  ListView _buildListBody(BuildContext context, NovelLightingState state) {
-    final novels = state.novels
-        .where((element) => !element.hateByUser())
-        .toList();
+  ListView _buildListBody(
+    BuildContext context,
+    NovelLightingState state,
+    List<Novel> novels,
+  ) {
+    if (novels.isEmpty &&
+        state.novels.isNotEmpty &&
+        widget.autoFetchWhenFiltered) {
+      return ListView(
+        padding: EdgeInsets.zero,
+        children: [_buildFilteredEmptyContent(context, state)],
+      );
+    }
     return ListView.builder(
       padding: EdgeInsets.all(0),
       itemBuilder: (context, index) {
@@ -274,14 +517,26 @@ class _NovelLightingListState extends ConsumerState<NovelLightingList> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(novelLightingStoreProvider(_tag));
-    return EasyRefresh(
-      onLoad: () => ref.read(novelLightingStoreProvider(_tag).notifier).next(),
-      onRefresh: () =>
-          ref.read(novelLightingStoreProvider(_tag).notifier).fetch(),
-      refreshOnStart: _isNested ? false : true,
-      controller: _easyRefreshController,
-      header: PixezDefault.header(context),
-      child: _buildBody(context, state),
+    ref.watch(muteStoreProvider);
+    final novels = _filteredNovels(state);
+    return Stack(
+      children: [
+        EasyRefresh(
+          onLoad: _handleLoadMore,
+          onRefresh: _handleRefresh,
+          refreshOnStart: _isNested ? false : true,
+          controller: _easyRefreshController,
+          header: PixezDefault.header(context),
+          child: _buildBody(context, state, novels),
+        ),
+        if (_isAutoFetching && novels.isNotEmpty)
+          const Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+      ],
     );
   }
 }

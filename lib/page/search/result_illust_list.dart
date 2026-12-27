@@ -17,7 +17,6 @@
 import 'dart:async';
 
 import 'package:bot_toast/bot_toast.dart';
-import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:pixez/er/prefer.dart';
@@ -26,6 +25,7 @@ import 'package:pixez/lighting/lighting_page.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/search/bookmark_count_filter.dart';
+import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
 import 'package:pixez/page/search/suggest/search_suggestion_page.dart';
 import 'package:pixez/store/account_store.dart';
 import 'package:pixez/store/top_store.dart';
@@ -246,69 +246,17 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
             ],
           ),
           if (bookmarkFilter.isActive)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 6.0),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(16.0),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      InkWell(
-                        borderRadius: const BorderRadius.horizontal(
-                          left: Radius.circular(16.0),
-                        ),
-                        onTap: () => _buildShowBottomSheet(context),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            12.0,
-                            5.0,
-                            4.0,
-                            5.0,
-                          ),
-                          child: Text(
-                            '${I18n.of(context).bookmark}: ${bookmarkFilter.formatRange()}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: colorScheme.onSecondaryContainer,
-                            ),
-                          ),
-                        ),
-                      ),
-                      InkWell(
-                        borderRadius: const BorderRadius.horizontal(
-                          right: Radius.circular(16.0),
-                        ),
-                        onTap: () {
-                          setState(() {
-                            bookmarkFilter = BookmarkCountFilter.none;
-                          });
-                          if (recordRememberCurrentSelection) {
-                            record();
-                          }
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            4.0,
-                            5.0,
-                            8.0,
-                            5.0,
-                          ),
-                          child: Icon(
-                            Icons.close,
-                            size: 16,
-                            color: colorScheme.onSecondaryContainer,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            BookmarkCountFilterChip(
+              filter: bookmarkFilter,
+              onTap: () => _buildShowBottomSheet(context),
+              onClear: () {
+                setState(() {
+                  bookmarkFilter = BookmarkCountFilter.none;
+                });
+                if (recordRememberCurrentSelection) {
+                  record();
+                }
+              },
             ),
           Expanded(
             child: !inited
@@ -676,13 +624,6 @@ class _ResultIllustSortWidgetState
     super.dispose();
   }
 
-  void _syncBookmarkFilterFromInputs() {
-    bookmarkFilter = BookmarkCountFilter(
-      min: BookmarkCountFilter.parseInput(_minBookmarkController.text),
-      max: BookmarkCountFilter.parseInput(_maxBookmarkController.text),
-    );
-  }
-
   initMethod() async {
     if (mounted) {
       setState(() {
@@ -715,9 +656,6 @@ class _ResultIllustSortWidgetState
     };
     final mediaQuery = MediaQuery.of(context);
     final colorScheme = Theme.of(context).colorScheme;
-    final hasBookmarkInput =
-        _minBookmarkController.text.isNotEmpty ||
-        _maxBookmarkController.text.isNotEmpty;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
@@ -828,119 +766,15 @@ class _ResultIllustSortWidgetState
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          I18n.of(context).bookmark_count_filter,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        if (hasBookmarkInput)
-                          TextButton(
-                            onPressed: () {
-                              setState(() {
-                                _minBookmarkController.clear();
-                                _maxBookmarkController.clear();
-                                bookmarkFilter = BookmarkCountFilter.none;
-                              });
-                            },
-                            child: Text(I18n.of(context).clear),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          _buildBookmarkPresetChip(
-                            context,
-                            label: I18n.of(context).date_preset_none,
-                            selected:
-                                bookmarkFilter.min == null &&
-                                bookmarkFilter.max == null &&
-                                _minBookmarkController.text.trim().isEmpty &&
-                                _maxBookmarkController.text.trim().isEmpty,
-                            onTap: () {
-                              setState(() {
-                                _minBookmarkController.clear();
-                                _maxBookmarkController.clear();
-                                bookmarkFilter = BookmarkCountFilter.none;
-                              });
-                            },
-                          ),
-                          for (final preset in BookmarkCountFilter.quickPresets)
-                            _buildBookmarkPresetChip(
-                              context,
-                              label: '$preset+',
-                              selected:
-                                  bookmarkFilter.min == preset &&
-                                  bookmarkFilter.max == null,
-                              onTap: () {
-                                setState(() {
-                                  _minBookmarkController.text = '$preset';
-                                  _maxBookmarkController.clear();
-                                  bookmarkFilter = BookmarkCountFilter(
-                                    min: preset,
-                                  );
-                                });
-                              },
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _minBookmarkController,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            decoration: InputDecoration(
-                              isDense: true,
-                              labelText: I18n.of(context).bookmark_min,
-                              border: const OutlineInputBorder(),
-                            ),
-                            onChanged: (_) =>
-                                setState(_syncBookmarkFilterFromInputs),
-                          ),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 8.0),
-                          child: Text('~'),
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _maxBookmarkController,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            decoration: InputDecoration(
-                              isDense: true,
-                              labelText: I18n.of(context).bookmark_max,
-                              border: const OutlineInputBorder(),
-                            ),
-                            onChanged: (_) =>
-                                setState(_syncBookmarkFilterFromInputs),
-                          ),
-                        ),
-                      ],
-                    ),
+                  BookmarkCountFilterSection(
+                    filter: bookmarkFilter,
+                    minController: _minBookmarkController,
+                    maxController: _maxBookmarkController,
+                    onChanged: (value) {
+                      setState(() {
+                        bookmarkFilter = value;
+                      });
+                    },
                   ),
                   SwitchListTile(
                     value: searchAIType != 1,
@@ -965,39 +799,6 @@ class _ResultIllustSortWidgetState
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBookmarkPresetChip(
-    BuildContext context, {
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0),
-        decoration: BoxDecoration(
-          color: selected ? colorScheme.secondaryContainer : null,
-          borderRadius: BorderRadius.circular(8.0),
-          border: Border.all(
-            color: selected
-                ? colorScheme.secondaryContainer
-                : colorScheme.outlineVariant,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: selected
-                ? colorScheme.onSecondaryContainer
-                : colorScheme.onSurface,
           ),
         ),
       ),

@@ -3,11 +3,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/er/leader.dart';
+import 'package:pixez/er/prefer.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/novel/component/novel_lighting_list.dart';
 import 'package:pixez/page/novel/search/novel_search_page.dart';
+import 'package:pixez/page/search/bookmark_count_filter.dart';
+import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
 import 'package:pixez/store/account_store.dart';
 
 enum SearchDatePreset { none, day1, week1, month1, month6, year1, custom }
@@ -22,16 +25,89 @@ class NovelResultList extends ConsumerStatefulWidget {
 }
 
 class _NovelResultListState extends ConsumerState<NovelResultList> {
+  static const String _prefPrefix = 'novel_search_result_';
+  static const String _searchTargetKey = '${_prefPrefix}_search_target';
+  static const String _searchSortKey = '${_prefPrefix}_search_sort';
+  static const String _bookmarkMinKey = '${_prefPrefix}_bookmark_min';
+  static const String _bookmarkMaxKey = '${_prefPrefix}_bookmark_max';
+  static const String _rememberKey =
+      'novel_search_result_record_remember_current_selection';
+
+  List<int> starNum = [
+    0,
+    100,
+    250,
+    500,
+    1000,
+    5000,
+    7500,
+    10000,
+    20000,
+    30000,
+    50000,
+    100000,
+  ];
+
+  final sort = ["date_desc", "date_asc", "popular_desc"];
+  static List<String> search_target = [
+    "partial_match_for_tags",
+    "exact_match_for_tags",
+    "text",
+    "keyword",
+  ];
+  String searchTarget = search_target[0];
+  String selectSort = "date_desc";
+  int selectStarNum = 0;
+  BookmarkCountFilter bookmarkFilter = BookmarkCountFilter.none;
+  bool recordRememberCurrentSelection = false;
+  late ApiForceSource futureGet;
+  late FutureGet _listFutureGet;
+  var _starValue = 0;
+  DateTimeRange? _dateTimeRange;
+
   @override
   void initState() {
-    futureGet = ApiForceSource(
-      futureGet: (bool e) => apiClient.getSearchNovel(widget.word),
-    );
+    _initPreferences();
+    _changeQueryParams();
     super.initState();
+  }
+
+  void _initPreferences() {
+    recordRememberCurrentSelection = Prefer.getBool(_rememberKey) ?? false;
+    if (recordRememberCurrentSelection) {
+      final savedTarget = Prefer.getString(_searchTargetKey);
+      if (savedTarget != null && search_target.contains(savedTarget)) {
+        searchTarget = savedTarget;
+      }
+      final savedSort = Prefer.getString(_searchSortKey);
+      if (savedSort != null && sort.contains(savedSort)) {
+        selectSort = savedSort;
+      }
+      bookmarkFilter = BookmarkCountFilter.normalized(
+        min: Prefer.getInt(_bookmarkMinKey),
+        max: Prefer.getInt(_bookmarkMaxKey),
+      );
+    }
+  }
+
+  Future<void> record() async {
+    await Prefer.setString(_searchTargetKey, searchTarget);
+    await Prefer.setString(_searchSortKey, selectSort);
+    if (bookmarkFilter.min != null) {
+      await Prefer.setInt(_bookmarkMinKey, bookmarkFilter.min!);
+    } else {
+      await Prefer.remove(_bookmarkMinKey);
+    }
+    if (bookmarkFilter.max != null) {
+      await Prefer.setInt(_bookmarkMaxKey, bookmarkFilter.max!);
+    } else {
+      await Prefer.remove(_bookmarkMaxKey);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return Container(
       child: Column(
         children: [
@@ -63,10 +139,16 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
                     _buildDateRangeButton(),
                     _buildStar(),
                     IconButton(
-                      icon: Icon(Icons.filter_alt_outlined),
+                      icon: Icon(
+                        bookmarkFilter.isActive
+                            ? Icons.filter_alt
+                            : Icons.filter_alt_outlined,
+                        color: bookmarkFilter.isActive
+                            ? colorScheme.primary
+                            : null,
+                      ),
                       onPressed: () {
                         _buildShowBottomSheet(context);
-                        // _showMaterialBottom();
                       },
                     ),
                   ],
@@ -74,39 +156,31 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
               ),
             ],
           ),
+          if (bookmarkFilter.isActive)
+            BookmarkCountFilterChip(
+              filter: bookmarkFilter,
+              onTap: () => _buildShowBottomSheet(context),
+              onClear: () {
+                setState(() {
+                  bookmarkFilter = BookmarkCountFilter.none;
+                });
+                if (recordRememberCurrentSelection) {
+                  record();
+                }
+              },
+            ),
           Expanded(
-            child: NovelLightingList(futureGet: () => futureGet.fetch(false)),
+            child: NovelLightingList(
+              futureGet: _listFutureGet,
+              filterKey: bookmarkFilter,
+              autoFetchWhenFiltered: bookmarkFilter.isActive,
+              filter: (novel) => bookmarkFilter.matches(novel.totalBookmarks),
+            ),
           ),
         ],
       ),
     );
   }
-
-  List<int> starNum = [
-    0,
-    100,
-    250,
-    500,
-    1000,
-    5000,
-    7500,
-    10000,
-    20000,
-    30000,
-    50000,
-    100000,
-  ];
-
-  final sort = ["date_desc", "date_asc", "popular_desc"];
-  static List<String> search_target = [
-    "partial_match_for_tags",
-    "exact_match_for_tags",
-    "text",
-    "keyword",
-  ];
-  String searchTarget = search_target[0];
-  String selectSort = "date_desc";
-  int selectStarNum = 0;
 
   String _getDatePresetLabel(BuildContext context, SearchDatePreset preset) {
     return switch (preset) {
@@ -165,8 +239,8 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
             ),
             SearchDatePreset.custom => _dateTimeRange,
           };
+          _changeQueryParams();
         });
-        _changeQueryParams();
       },
       itemBuilder: (context) {
         return SearchDatePreset.values.map((preset) {
@@ -178,8 +252,6 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
       },
     );
   }
-
-  DateTimeRange? _dateTimeRange;
 
   Future _buildShowDateRange(BuildContext context) async {
     DateTimeRange? dateTimeRange = await showDateRangePicker(
@@ -198,11 +270,8 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
     }
   }
 
-  late ApiForceSource futureGet;
-  var _starValue = 0;
-
   _changeQueryParams() {
-    if (_starValue == 0)
+    if (_starValue == 0) {
       futureGet = ApiForceSource(
         futureGet: (bool e) => apiClient.getSearchNovel(
           widget.word,
@@ -212,7 +281,7 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
           end_date: _dateTimeRange?.end,
         ),
       );
-    else
+    } else {
       futureGet = ApiForceSource(
         futureGet: (bool e) => apiClient.getSearchNovel(
           '${widget.word} ${_starValue}users入り',
@@ -222,110 +291,50 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
           end_date: _dateTimeRange?.end,
         ),
       );
+    }
+    _listFutureGet = () => futureGet.fetch(false);
   }
 
   void _buildShowBottomSheet(BuildContext context) {
+    var shouldRefetch = false;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(8.0)),
       ),
       builder: (context) {
-        return StatefulBuilder(
-          builder: (_, setS) {
-            return SafeArea(
-              child: Container(
-                width: MediaQuery.of(context).size.width,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: <Widget>[
-                        TextButton(
-                          onPressed: () {},
-                          child: Text(
-                            I18n.of(context).filter,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.secondary,
-                            ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            setState(() {
-                              _changeQueryParams();
-                            });
-                            Navigator.of(context).pop();
-                          },
-                          child: Text(
-                            I18n.of(context).apply,
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.secondary,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(8.0),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: CupertinoSlidingSegmentedControl(
-                          groupValue: search_target.indexOf(searchTarget),
-                          children: <int, Widget>{
-                            0: Text(
-                              I18n.of(context).partial_match_for_tag,
-                              maxLines: 1,
-                            ),
-                            1: Text(
-                              I18n.of(context).exact_match_for_tag,
-                              maxLines: 1,
-                            ),
-                            2: Text(I18n.of(context).text, maxLines: 1),
-                            3: Text(I18n.of(context).key_word, maxLines: 1),
-                          },
-                          onValueChanged: (int? index) {
-                            setS(() {
-                              searchTarget = search_target[index!];
-                            });
-                          },
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(8.0),
-                      child: SizedBox(
-                        width: double.infinity,
-                        child: CupertinoSlidingSegmentedControl(
-                          groupValue: sort.indexOf(selectSort),
-                          children: <int, Widget>{
-                            0: Text(I18n.of(context).date_desc, maxLines: 1),
-                            1: Text(I18n.of(context).date_asc, maxLines: 1),
-                            2: Text(I18n.of(context).popular_desc, maxLines: 1),
-                          },
-                          onValueChanged: (int? index) {
-                            final account = ref.read(accountStoreProvider).now;
-                            if (account != null && index == 2) {
-                              if (account.isPremium == 0) {
-                                BotToast.showText(text: 'not premium');
-                                Navigator.of(context).pop();
-                                return;
-                              }
-                            }
-                            setS(() {
-                              selectSort = sort[index!];
-                            });
-                          },
-                        ),
-                      ),
-                    ),
-                    Container(height: 16),
-                  ],
-                ),
-              ),
-            );
+        return NovelResultSortWidget(
+          searchTarget: searchTarget,
+          selectSort: selectSort,
+          bookmarkFilter: bookmarkFilter,
+          onStateChange:
+              ({
+                required String searchTarget,
+                required String selectSort,
+                required BookmarkCountFilter bookmarkFilter,
+                required bool recordRememberCurrentSelection,
+              }) {
+                shouldRefetch =
+                    this.searchTarget != searchTarget ||
+                    this.selectSort != selectSort;
+                setState(() {
+                  this.searchTarget = searchTarget;
+                  this.selectSort = selectSort;
+                  this.bookmarkFilter = bookmarkFilter;
+                  this.recordRememberCurrentSelection =
+                      recordRememberCurrentSelection;
+                });
+                if (recordRememberCurrentSelection) {
+                  record();
+                }
+              },
+          onApply: () {
+            if (shouldRefetch) {
+              setState(() {
+                _changeQueryParams();
+              });
+            }
           },
         );
       },
@@ -366,6 +375,214 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
           }
         }).toList();
       },
+    );
+  }
+}
+
+class NovelResultSortWidget extends ConsumerStatefulWidget {
+  final String searchTarget;
+  final String selectSort;
+  final BookmarkCountFilter bookmarkFilter;
+  final Function({
+    required String searchTarget,
+    required String selectSort,
+    required BookmarkCountFilter bookmarkFilter,
+    required bool recordRememberCurrentSelection,
+  })
+  onStateChange;
+  final VoidCallback onApply;
+
+  const NovelResultSortWidget({
+    super.key,
+    required this.searchTarget,
+    required this.selectSort,
+    required this.bookmarkFilter,
+    required this.onStateChange,
+    required this.onApply,
+  });
+
+  @override
+  ConsumerState<NovelResultSortWidget> createState() =>
+      _NovelResultSortWidgetState();
+}
+
+class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
+  static const List<String> _sortOptions = [
+    "date_desc",
+    "date_asc",
+    "popular_desc",
+  ];
+  static const List<String> _searchTargetOptions = [
+    "partial_match_for_tags",
+    "exact_match_for_tags",
+    "text",
+    "keyword",
+  ];
+  static const String _rememberKey =
+      'novel_search_result_record_remember_current_selection';
+
+  late String searchTarget = widget.searchTarget;
+  late String selectSort = widget.selectSort;
+  late BookmarkCountFilter bookmarkFilter = widget.bookmarkFilter;
+  late final TextEditingController _minBookmarkController;
+  late final TextEditingController _maxBookmarkController;
+  bool recordRememberCurrentSelection = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _minBookmarkController = TextEditingController(
+      text: widget.bookmarkFilter.min?.toString() ?? '',
+    );
+    _maxBookmarkController = TextEditingController(
+      text: widget.bookmarkFilter.max?.toString() ?? '',
+    );
+    recordRememberCurrentSelection = Prefer.getBool(_rememberKey) ?? false;
+  }
+
+  @override
+  void dispose() {
+    _minBookmarkController.dispose();
+    _maxBookmarkController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mediaQuery = MediaQuery.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: mediaQuery.viewInsets.bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: mediaQuery.size.height * 0.85),
+          child: SizedBox(
+            width: mediaQuery.size.width,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      TextButton(
+                        onPressed: () {},
+                        child: Text(
+                          I18n.of(context).filter,
+                          style: TextStyle(color: colorScheme.secondary),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          final normalizedFilter =
+                              BookmarkCountFilter.normalized(
+                                min: BookmarkCountFilter.parseInput(
+                                  _minBookmarkController.text,
+                                ),
+                                max: BookmarkCountFilter.parseInput(
+                                  _maxBookmarkController.text,
+                                ),
+                              );
+                          widget.onStateChange(
+                            searchTarget: searchTarget,
+                            selectSort: selectSort,
+                            bookmarkFilter: normalizedFilter,
+                            recordRememberCurrentSelection:
+                                recordRememberCurrentSelection,
+                          );
+                          widget.onApply();
+                          Navigator.of(context).pop();
+                        },
+                        child: Text(
+                          I18n.of(context).apply,
+                          style: TextStyle(color: colorScheme.secondary),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(8.0),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoSlidingSegmentedControl<int>(
+                        groupValue: _searchTargetOptions.indexOf(searchTarget),
+                        children: <int, Widget>{
+                          0: Text(
+                            I18n.of(context).partial_match_for_tag,
+                            maxLines: 1,
+                          ),
+                          1: Text(
+                            I18n.of(context).exact_match_for_tag,
+                            maxLines: 1,
+                          ),
+                          2: Text(I18n.of(context).text, maxLines: 1),
+                          3: Text(I18n.of(context).key_word, maxLines: 1),
+                        },
+                        onValueChanged: (int? index) {
+                          if (index == null) return;
+                          setState(() {
+                            searchTarget = _searchTargetOptions[index];
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(8.0),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: CupertinoSlidingSegmentedControl<int>(
+                        groupValue: _sortOptions.indexOf(selectSort),
+                        children: <int, Widget>{
+                          0: Text(I18n.of(context).date_desc, maxLines: 1),
+                          1: Text(I18n.of(context).date_asc, maxLines: 1),
+                          2: Text(I18n.of(context).popular_desc, maxLines: 1),
+                        },
+                        onValueChanged: (int? index) {
+                          if (index == null) return;
+                          final account = ref.read(accountStoreProvider).now;
+                          if (account != null && index == 2) {
+                            if (account.isPremium == 0) {
+                              BotToast.showText(text: 'not premium');
+                              Navigator.of(context).pop();
+                              return;
+                            }
+                          }
+                          setState(() {
+                            selectSort = _sortOptions[index];
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  BookmarkCountFilterSection(
+                    filter: bookmarkFilter,
+                    minController: _minBookmarkController,
+                    maxController: _maxBookmarkController,
+                    onChanged: (value) {
+                      setState(() {
+                        bookmarkFilter = value;
+                      });
+                    },
+                  ),
+                  SwitchListTile(
+                    value: recordRememberCurrentSelection,
+                    onChanged: (v) async {
+                      await Prefer.setBool(_rememberKey, v);
+                      setState(() {
+                        recordRememberCurrentSelection = v;
+                      });
+                    },
+                    title: Text(I18n.of(context).remember_current_selections),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

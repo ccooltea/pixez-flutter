@@ -38,29 +38,34 @@ class NovelLightingStore extends _$NovelLightingStore {
   FutureGet? _source;
   EasyRefreshController? controller;
   String? nextUrl;
+  int _fetchSeq = 0;
+  bool _loadingNext = false;
+
+  bool get hasMore => nextUrl != null && nextUrl!.isNotEmpty;
 
   @override
   NovelLightingState build(String tag) {
     return const NovelLightingState();
   }
 
-  Future<void> bind(
+  Future<bool> bind(
     FutureGet source, {
     EasyRefreshController? controller,
   }) async {
     _source = source;
     this.controller = controller;
-    await fetch();
+    return fetch();
   }
 
-  Future<void> fetch() async {
+  Future<bool> fetch() async {
     final source = _source;
-    if (source == null) return;
+    if (source == null) return false;
+    final seq = ++_fetchSeq;
     nextUrl = null;
     state = state.copyWith(errorMessage: null);
     try {
       Response response = await source();
-      if (!ref.mounted) return;
+      if (!ref.mounted || seq != _fetchSeq) return false;
       NovelRecomResponse novelRecomResponse = NovelRecomResponse.fromJson(
         response.data,
       );
@@ -68,32 +73,47 @@ class NovelLightingStore extends _$NovelLightingStore {
       final novel = novelRecomResponse.novels;
       state = state.copyWith(novels: [...novel], errorMessage: null);
       controller?.finishRefresh(IndicatorResult.success);
+      return true;
     } catch (e) {
-      if (!ref.mounted) return;
+      if (!ref.mounted || seq != _fetchSeq) return false;
       print(e);
       state = state.copyWith(errorMessage: e.toString());
       controller?.finishRefresh(IndicatorResult.fail);
+      return false;
     }
   }
 
-  Future<void> next() async {
-    if (nextUrl != null && nextUrl!.isNotEmpty) {
-      try {
+  Future<bool> next({bool finishEasyRefresh = true}) async {
+    if (_loadingNext) return false;
+    _loadingNext = true;
+    final seq = _fetchSeq;
+    try {
+      if (nextUrl != null && nextUrl!.isNotEmpty) {
         Response response = await apiClient.getNext(nextUrl!);
-        if (!ref.mounted) return;
+        if (!ref.mounted || seq != _fetchSeq) return false;
         NovelRecomResponse novelRecomResponse = NovelRecomResponse.fromJson(
           response.data,
         );
         nextUrl = novelRecomResponse.nextUrl;
         final novel = novelRecomResponse.novels;
         state = state.copyWith(novels: [...state.novels, ...novel]);
-        controller?.finishLoad(IndicatorResult.success);
-      } catch (e) {
-        if (!ref.mounted) return;
+        if (finishEasyRefresh) {
+          controller?.finishLoad(IndicatorResult.success);
+        }
+      } else {
+        if (finishEasyRefresh) {
+          controller?.finishLoad(IndicatorResult.noMore);
+        }
+      }
+      return true;
+    } catch (e) {
+      if (!ref.mounted || seq != _fetchSeq) return false;
+      if (finishEasyRefresh) {
         controller?.finishLoad(IndicatorResult.fail);
       }
-    } else {
-      controller?.finishLoad(IndicatorResult.noMore);
+      return false;
+    } finally {
+      _loadingNext = false;
     }
   }
 }
