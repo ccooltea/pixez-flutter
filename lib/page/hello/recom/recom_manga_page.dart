@@ -5,6 +5,7 @@ import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/search/bookmark_count_filter.dart';
 import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter.dart';
 
 class RecomMangaPage extends StatefulWidget {
   const RecomMangaPage({Key? key}) : super(key: key);
@@ -18,6 +19,7 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
     futureGet: (bool e) => apiClient.getMangaRecommend(),
   );
   BookmarkCountFilter _bookmarkFilter = BookmarkCountFilter.none;
+  TagKeywordBlockFilter _tagBlockFilter = TagKeywordBlockFilter.none;
 
   void _showFilterSheet(BuildContext context) {
     showModalBottomSheet(
@@ -26,11 +28,13 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(8.0)),
       ),
-      builder: (context) => BookmarkCountFilterSheet(
-        initialFilter: _bookmarkFilter,
-        onApply: (filter) {
+      builder: (context) => ClientFilterSheet(
+        initialBookmarkFilter: _bookmarkFilter,
+        initialTagBlockFilter: _tagBlockFilter,
+        onApply: (bookmarkFilter, tagBlockFilter) {
           setState(() {
-            _bookmarkFilter = filter;
+            _bookmarkFilter = bookmarkFilter;
+            _tagBlockFilter = tagBlockFilter;
           });
         },
       ),
@@ -40,16 +44,16 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final hasClientFilter =
+        _bookmarkFilter.isActive || _tagBlockFilter.isActive;
     return Scaffold(
       appBar: AppBar(
         title: Text(I18n.of(context).manga),
         actions: [
           IconButton(
             icon: Icon(
-              _bookmarkFilter.isActive
-                  ? Icons.filter_alt
-                  : Icons.filter_alt_outlined,
-              color: _bookmarkFilter.isActive ? colorScheme.primary : null,
+              hasClientFilter ? Icons.filter_alt : Icons.filter_alt_outlined,
+              color: hasClientFilter ? colorScheme.primary : null,
             ),
             onPressed: () => _showFilterSheet(context),
           ),
@@ -57,23 +61,35 @@ class _RecomMangaPageState extends State<RecomMangaPage> {
       ),
       body: Column(
         children: [
-          if (_bookmarkFilter.isActive)
-            BookmarkCountFilterChip(
-              filter: _bookmarkFilter,
+          if (hasClientFilter)
+            ActiveClientFilterBar(
+              bookmarkFilter: _bookmarkFilter,
+              tagBlockFilter: _tagBlockFilter,
               padding: const EdgeInsets.fromLTRB(16.0, 8.0, 16.0, 4.0),
               onTap: () => _showFilterSheet(context),
-              onClear: () {
+              onClearBookmark: () {
                 setState(() {
                   _bookmarkFilter = BookmarkCountFilter.none;
+                });
+              },
+              onClearTagBlock: () {
+                setState(() {
+                  _tagBlockFilter = TagKeywordBlockFilter.none;
                 });
               },
             ),
           Expanded(
             child: LightingList(
               source: _source,
-              filterKey: _bookmarkFilter,
-              autoFetchWhenFiltered: _bookmarkFilter.isActive,
-              filter: (illust) => _bookmarkFilter.matches(illust.totalBookmarks),
+              filterKey: (_bookmarkFilter, _tagBlockFilter),
+              autoFetchWhenFiltered: hasClientFilter,
+              filter: (illust) =>
+                  _bookmarkFilter.matches(illust.totalBookmarks) &&
+                  _tagBlockFilter.allowsTags(
+                    illust.tags.map(
+                      (t) => (name: t.name, translatedName: t.translatedName),
+                    ),
+                  ),
             ),
           ),
         ],

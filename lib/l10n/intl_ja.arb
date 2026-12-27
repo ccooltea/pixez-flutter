@@ -370,5 +370,8 @@
   "bookmark_max": "最大",
   "filtered_loading_more": "条件に合う作品を検索中（{count} 件読み込み済み）...",
   "filtered_no_matching_results": "{count} 件中、条件に一致する作品はありません",
-  "load_more": "さらに読み込む"
+  "load_more": "さらに読み込む",
+  "tag_keyword_block_filter": "タグキーワード除外",
+  "tag_keyword_block_hint": "キーワードを入力（スペース・カンマ区切り）",
+  "tag_keyword_block_chip": "除外"
 }

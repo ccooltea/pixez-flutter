@@ -26,6 +26,8 @@ import 'package:pixez/lighting/lighting_store.dart';
 import 'package:pixez/network/api_client.dart';
 import 'package:pixez/page/search/bookmark_count_filter.dart';
 import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter_widget.dart';
 import 'package:pixez/page/search/suggest/search_suggestion_page.dart';
 import 'package:pixez/store/account_store.dart';
 import 'package:pixez/store/top_store.dart';
@@ -64,6 +66,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
   int searchAIType = 0;
   UgoiraFilter ugoiraFilter = UgoiraFilter.all;
   BookmarkCountFilter bookmarkFilter = BookmarkCountFilter.none;
+  TagKeywordBlockFilter tagBlockFilter = TagKeywordBlockFilter.none;
   bool _isPopularPreview = false;
   int selectStarNum = 0;
   List<int> starNum = [
@@ -118,6 +121,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
     final ugoiraFilterKey = '${prefix}_ugoira_filter';
     final bookmarkMinKey = '${prefix}_bookmark_min';
     final bookmarkMaxKey = '${prefix}_bookmark_max';
+    final blockedKeywordsKey = '${prefix}_blocked_tag_keywords';
     final recordRememberCurrentSelectionKey =
         'illust_search_result_record_remember_current_selection';
     recordRememberCurrentSelection =
@@ -133,6 +137,9 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
           bookmarkFilter = BookmarkCountFilter.normalized(
             min: Prefer.getInt(bookmarkMinKey),
             max: Prefer.getInt(bookmarkMaxKey),
+          );
+          tagBlockFilter = TagKeywordBlockFilter.normalized(
+            Prefer.getStringList(blockedKeywordsKey) ?? const [],
           );
         });
       }
@@ -151,6 +158,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
     final ugoiraFilterKey = '${prefix}_ugoira_filter';
     final bookmarkMinKey = '${prefix}_bookmark_min';
     final bookmarkMaxKey = '${prefix}_bookmark_max';
+    final blockedKeywordsKey = '${prefix}_blocked_tag_keywords';
     await Prefer.setString(searchTargetKey, searchTarget);
     await Prefer.setString(searchSortKey, selectSort);
     await Prefer.setInt(searchAIKey, searchAIType);
@@ -164,6 +172,11 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
       await Prefer.setInt(bookmarkMaxKey, bookmarkFilter.max!);
     } else {
       await Prefer.remove(bookmarkMaxKey);
+    }
+    if (tagBlockFilter.isActive) {
+      await Prefer.setStringList(blockedKeywordsKey, tagBlockFilter.keywords);
+    } else {
+      await Prefer.remove(blockedKeywordsKey);
     }
   }
 
@@ -179,7 +192,9 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
       accountStoreProvider.select((s) => s.now?.isPremium == 1),
     );
     final hasClientFilter =
-        ugoiraFilter != UgoiraFilter.all || bookmarkFilter.isActive;
+        ugoiraFilter != UgoiraFilter.all ||
+        bookmarkFilter.isActive ||
+        tagBlockFilter.isActive;
     final colorScheme = Theme.of(context).colorScheme;
     return Container(
       child: Column(
@@ -245,13 +260,22 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
               ),
             ],
           ),
-          if (bookmarkFilter.isActive)
-            BookmarkCountFilterChip(
-              filter: bookmarkFilter,
+          if (bookmarkFilter.isActive || tagBlockFilter.isActive)
+            ActiveClientFilterBar(
+              bookmarkFilter: bookmarkFilter,
+              tagBlockFilter: tagBlockFilter,
               onTap: () => _buildShowBottomSheet(context),
-              onClear: () {
+              onClearBookmark: () {
                 setState(() {
                   bookmarkFilter = BookmarkCountFilter.none;
+                });
+                if (recordRememberCurrentSelection) {
+                  record();
+                }
+              },
+              onClearTagBlock: () {
+                setState(() {
+                  tagBlockFilter = TagKeywordBlockFilter.none;
                 });
                 if (recordRememberCurrentSelection) {
                   record();
@@ -264,7 +288,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
                 : LightingList(
                     source: futureGet,
                     scrollController: _scrollController,
-                    filterKey: (ugoiraFilter, bookmarkFilter),
+                    filterKey: (ugoiraFilter, bookmarkFilter, tagBlockFilter),
                     autoFetchWhenFiltered: hasClientFilter,
                     filter: (illust) {
                       final ugoiraMatch = switch (ugoiraFilter) {
@@ -275,7 +299,15 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
                       if (!ugoiraMatch) {
                         return false;
                       }
-                      return bookmarkFilter.matches(illust.totalBookmarks);
+                      if (!bookmarkFilter.matches(illust.totalBookmarks)) {
+                        return false;
+                      }
+                      return tagBlockFilter.allowsTags(
+                        illust.tags.map(
+                          (t) =>
+                              (name: t.name, translatedName: t.translatedName),
+                        ),
+                      );
                     },
                   ),
           ),
@@ -408,6 +440,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
       searchTarget: searchTarget,
       ugoiraFilter: ugoiraFilter,
       bookmarkFilter: bookmarkFilter,
+      tagBlockFilter: tagBlockFilter,
       onPremium: () {
         setState(() {
           _isPopularPreview = true;
@@ -431,6 +464,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
             required String selectSort,
             required UgoiraFilter ugoiraFilter,
             required BookmarkCountFilter bookmarkFilter,
+            required TagKeywordBlockFilter tagBlockFilter,
           }) {
             shouldRefetch =
                 _isPopularPreview ||
@@ -443,6 +477,7 @@ class _ResultIllustListState extends ConsumerState<ResultIllustList> {
               this.selectSort = selectSort;
               this.ugoiraFilter = ugoiraFilter;
               this.bookmarkFilter = bookmarkFilter;
+              this.tagBlockFilter = tagBlockFilter;
               this.recordRememberCurrentSelection =
                   recordRememberCurrentSelection;
             });
@@ -554,6 +589,7 @@ class ResultIllustSortWidget extends ConsumerStatefulWidget {
   final String searchTarget;
   final UgoiraFilter ugoiraFilter;
   final BookmarkCountFilter bookmarkFilter;
+  final TagKeywordBlockFilter tagBlockFilter;
   final Function onPremium;
   final Function onApply;
   final Function({
@@ -562,6 +598,7 @@ class ResultIllustSortWidget extends ConsumerStatefulWidget {
     required int searchAIType,
     required UgoiraFilter ugoiraFilter,
     required BookmarkCountFilter bookmarkFilter,
+    required TagKeywordBlockFilter tagBlockFilter,
     required bool recordRememberCurrentSelection,
   })
   onSateChange;
@@ -572,6 +609,7 @@ class ResultIllustSortWidget extends ConsumerStatefulWidget {
     required this.searchTarget,
     required this.ugoiraFilter,
     required this.bookmarkFilter,
+    required this.tagBlockFilter,
     required this.onPremium,
     required this.onApply,
     required this.onSateChange,
@@ -589,8 +627,10 @@ class _ResultIllustSortWidgetState
   late String searchTarget = widget.searchTarget;
   late UgoiraFilter ugoiraFilter = widget.ugoiraFilter;
   late BookmarkCountFilter bookmarkFilter = widget.bookmarkFilter;
+  late TagKeywordBlockFilter tagBlockFilter = widget.tagBlockFilter;
   late final TextEditingController _minBookmarkController;
   late final TextEditingController _maxBookmarkController;
+  late final TextEditingController _tagKeywordController;
   final sort = [
     "date_desc",
     "date_asc",
@@ -614,6 +654,7 @@ class _ResultIllustSortWidgetState
     _maxBookmarkController = TextEditingController(
       text: widget.bookmarkFilter.max?.toString() ?? '',
     );
+    _tagKeywordController = TextEditingController();
     initMethod();
   }
 
@@ -621,6 +662,7 @@ class _ResultIllustSortWidgetState
   void dispose() {
     _minBookmarkController.dispose();
     _maxBookmarkController.dispose();
+    _tagKeywordController.dispose();
     super.dispose();
   }
 
@@ -691,12 +733,15 @@ class _ResultIllustSortWidgetState
                                   _maxBookmarkController.text,
                                 ),
                               );
+                          final mergedTagBlockFilter = tagBlockFilter
+                              .addFromInput(_tagKeywordController.text);
                           widget.onSateChange(
                             searchTarget: searchTarget,
                             selectSort: selectSort,
                             searchAIType: searchAIType,
                             ugoiraFilter: ugoiraFilter,
                             bookmarkFilter: normalizedFilter,
+                            tagBlockFilter: mergedTagBlockFilter,
                             recordRememberCurrentSelection:
                                 recordRememberCurrentSelection,
                           );
@@ -773,6 +818,15 @@ class _ResultIllustSortWidgetState
                     onChanged: (value) {
                       setState(() {
                         bookmarkFilter = value;
+                      });
+                    },
+                  ),
+                  TagKeywordBlockFilterSection(
+                    filter: tagBlockFilter,
+                    controller: _tagKeywordController,
+                    onChanged: (value) {
+                      setState(() {
+                        tagBlockFilter = value;
                       });
                     },
                   ),

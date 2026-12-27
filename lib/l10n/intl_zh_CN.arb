@@ -387,5 +387,8 @@
   "bookmark_max": "最多收藏",
   "filtered_loading_more": "正在筛选更多结果（已加载 {count} 项）...",
   "filtered_no_matching_results": "已加载 {count} 项，暂无符合筛选条件的作品",
-  "load_more": "继续加载更多"
+  "load_more": "继续加载更多",
+  "tag_keyword_block_filter": "标签关键词屏蔽",
+  "tag_keyword_block_hint": "输入关键词（支持空格或逗号分隔）",
+  "tag_keyword_block_chip": "屏蔽"
 }

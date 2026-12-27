@@ -2,68 +2,112 @@ import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 import 'package:pixez/i18n.dart';
 import 'package:pixez/page/search/bookmark_count_filter.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter_widget.dart';
 
 class BookmarkCountFilterChip extends StatelessWidget {
   final BookmarkCountFilter filter;
   final VoidCallback onTap;
   final VoidCallback onClear;
-  final EdgeInsetsGeometry padding;
 
   const BookmarkCountFilterChip({
     super.key,
     required this.filter,
     required this.onTap,
     required this.onClear,
-    this.padding = const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 6.0),
   });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: colorScheme.secondaryContainer,
+        borderRadius: BorderRadius.circular(16.0),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            borderRadius: const BorderRadius.horizontal(
+              left: Radius.circular(16.0),
+            ),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12.0, 5.0, 4.0, 5.0),
+              child: Text(
+                '${I18n.of(context).bookmark}: ${filter.formatRange()}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: colorScheme.onSecondaryContainer,
+                ),
+              ),
+            ),
+          ),
+          InkWell(
+            borderRadius: const BorderRadius.horizontal(
+              right: Radius.circular(16.0),
+            ),
+            onTap: onClear,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(4.0, 5.0, 8.0, 5.0),
+              child: Icon(
+                Icons.close,
+                size: 16,
+                color: colorScheme.onSecondaryContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ActiveClientFilterBar extends StatelessWidget {
+  final BookmarkCountFilter bookmarkFilter;
+  final TagKeywordBlockFilter tagBlockFilter;
+  final VoidCallback onTap;
+  final VoidCallback onClearBookmark;
+  final VoidCallback onClearTagBlock;
+  final EdgeInsetsGeometry padding;
+
+  const ActiveClientFilterBar({
+    super.key,
+    required this.bookmarkFilter,
+    required this.tagBlockFilter,
+    required this.onTap,
+    required this.onClearBookmark,
+    required this.onClearTagBlock,
+    this.padding = const EdgeInsets.fromLTRB(16.0, 0.0, 16.0, 6.0),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (!bookmarkFilter.isActive && !tagBlockFilter.isActive) {
+      return const SizedBox.shrink();
+    }
     return Align(
       alignment: Alignment.centerLeft,
       child: Padding(
         padding: padding,
-        child: Container(
-          decoration: BoxDecoration(
-            color: colorScheme.secondaryContainer,
-            borderRadius: BorderRadius.circular(16.0),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(16.0),
-                ),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (bookmarkFilter.isActive)
+              BookmarkCountFilterChip(
+                filter: bookmarkFilter,
                 onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12.0, 5.0, 4.0, 5.0),
-                  child: Text(
-                    '${I18n.of(context).bookmark}: ${filter.formatRange()}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colorScheme.onSecondaryContainer,
-                    ),
-                  ),
-                ),
+                onClear: onClearBookmark,
               ),
-              InkWell(
-                borderRadius: const BorderRadius.horizontal(
-                  right: Radius.circular(16.0),
-                ),
-                onTap: onClear,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4.0, 5.0, 8.0, 5.0),
-                  child: Icon(
-                    Icons.close,
-                    size: 16,
-                    color: colorScheme.onSecondaryContainer,
-                  ),
-                ),
+            if (tagBlockFilter.isActive)
+              TagKeywordBlockFilterChip(
+                filter: tagBlockFilter,
+                onTap: onTap,
+                onClear: onClearTagBlock,
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -234,41 +278,50 @@ class BookmarkCountFilterSection extends StatelessWidget {
   }
 }
 
-class BookmarkCountFilterSheet extends StatefulWidget {
-  final BookmarkCountFilter initialFilter;
-  final ValueChanged<BookmarkCountFilter> onApply;
+class ClientFilterSheet extends StatefulWidget {
+  final BookmarkCountFilter initialBookmarkFilter;
+  final TagKeywordBlockFilter initialTagBlockFilter;
+  final void Function(
+    BookmarkCountFilter bookmarkFilter,
+    TagKeywordBlockFilter tagBlockFilter,
+  )
+  onApply;
 
-  const BookmarkCountFilterSheet({
+  const ClientFilterSheet({
     super.key,
-    required this.initialFilter,
+    required this.initialBookmarkFilter,
+    required this.initialTagBlockFilter,
     required this.onApply,
   });
 
   @override
-  State<BookmarkCountFilterSheet> createState() =>
-      _BookmarkCountFilterSheetState();
+  State<ClientFilterSheet> createState() => _ClientFilterSheetState();
 }
 
-class _BookmarkCountFilterSheetState extends State<BookmarkCountFilterSheet> {
-  late BookmarkCountFilter _filter = widget.initialFilter;
+class _ClientFilterSheetState extends State<ClientFilterSheet> {
+  late BookmarkCountFilter _bookmarkFilter = widget.initialBookmarkFilter;
+  late TagKeywordBlockFilter _tagBlockFilter = widget.initialTagBlockFilter;
   late final TextEditingController _minController;
   late final TextEditingController _maxController;
+  late final TextEditingController _tagKeywordController;
 
   @override
   void initState() {
     super.initState();
     _minController = TextEditingController(
-      text: widget.initialFilter.min?.toString() ?? '',
+      text: widget.initialBookmarkFilter.min?.toString() ?? '',
     );
     _maxController = TextEditingController(
-      text: widget.initialFilter.max?.toString() ?? '',
+      text: widget.initialBookmarkFilter.max?.toString() ?? '',
     );
+    _tagKeywordController = TextEditingController();
   }
 
   @override
   void dispose() {
     _minController.dispose();
     _maxController.dispose();
+    _tagKeywordController.dispose();
     super.dispose();
   }
 
@@ -300,15 +353,19 @@ class _BookmarkCountFilterSheetState extends State<BookmarkCountFilterSheet> {
                       ),
                       TextButton(
                         onPressed: () {
-                          final normalized = BookmarkCountFilter.normalized(
-                            min: BookmarkCountFilter.parseInput(
-                              _minController.text,
-                            ),
-                            max: BookmarkCountFilter.parseInput(
-                              _maxController.text,
-                            ),
+                          final normalizedBookmark =
+                              BookmarkCountFilter.normalized(
+                                min: BookmarkCountFilter.parseInput(
+                                  _minController.text,
+                                ),
+                                max: BookmarkCountFilter.parseInput(
+                                  _maxController.text,
+                                ),
+                              );
+                          final mergedTagBlock = _tagBlockFilter.addFromInput(
+                            _tagKeywordController.text,
                           );
-                          widget.onApply(normalized);
+                          widget.onApply(normalizedBookmark, mergedTagBlock);
                           Navigator.of(context).pop();
                         },
                         child: Text(
@@ -319,12 +376,21 @@ class _BookmarkCountFilterSheetState extends State<BookmarkCountFilterSheet> {
                     ],
                   ),
                   BookmarkCountFilterSection(
-                    filter: _filter,
+                    filter: _bookmarkFilter,
                     minController: _minController,
                     maxController: _maxController,
                     onChanged: (value) {
                       setState(() {
-                        _filter = value;
+                        _bookmarkFilter = value;
+                      });
+                    },
+                  ),
+                  TagKeywordBlockFilterSection(
+                    filter: _tagBlockFilter,
+                    controller: _tagKeywordController,
+                    onChanged: (value) {
+                      setState(() {
+                        _tagBlockFilter = value;
                       });
                     },
                   ),

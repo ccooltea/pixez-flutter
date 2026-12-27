@@ -73,6 +73,8 @@ jobs:
           flutter analyze --no-fatal-infos --no-fatal-warnings \
             lib/page/search/bookmark_count_filter.dart \
             lib/page/search/bookmark_count_filter_widget.dart \
+            lib/page/search/tag_keyword_block_filter.dart \
+            lib/page/search/tag_keyword_block_filter_widget.dart \
             lib/page/search/result_illust_list.dart \
             lib/lighting/lighting_page.dart \
             lib/lighting/lighting_store.dart \
@@ -80,7 +82,8 @@ jobs:
             lib/page/novel/component/novel_lighting_list.dart \
             lib/page/novel/search/novel_result_list.dart \
             lib/page/hello/recom/recom_manga_page.dart \
-            test/bookmark_count_filter_test.dart
+            test/bookmark_count_filter_test.dart \
+            test/tag_keyword_block_filter_test.dart
 
       - name: Configure Android signing
         env:

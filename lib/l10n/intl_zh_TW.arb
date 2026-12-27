@@ -379,5 +379,8 @@
   "bookmark_max": "最多收藏",
   "filtered_loading_more": "正在篩選更多結果（已載入 {count} 項）...",
   "filtered_no_matching_results": "已載入 {count} 項，暫無符合篩選條件的作品",
-  "load_more": "繼續載入更多"
+  "load_more": "繼續載入更多",
+  "tag_keyword_block_filter": "標籤關鍵字封鎖",
+  "tag_keyword_block_hint": "輸入關鍵字（支援空格或逗號分隔）",
+  "tag_keyword_block_chip": "封鎖"
 }

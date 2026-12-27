@@ -11,6 +11,8 @@ import 'package:pixez/page/novel/component/novel_lighting_list.dart';
 import 'package:pixez/page/novel/search/novel_search_page.dart';
 import 'package:pixez/page/search/bookmark_count_filter.dart';
 import 'package:pixez/page/search/bookmark_count_filter_widget.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter.dart';
+import 'package:pixez/page/search/tag_keyword_block_filter_widget.dart';
 import 'package:pixez/store/account_store.dart';
 
 enum SearchDatePreset { none, day1, week1, month1, month6, year1, custom }
@@ -30,6 +32,8 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
   static const String _searchSortKey = '${_prefPrefix}_search_sort';
   static const String _bookmarkMinKey = '${_prefPrefix}_bookmark_min';
   static const String _bookmarkMaxKey = '${_prefPrefix}_bookmark_max';
+  static const String _blockedKeywordsKey =
+      '${_prefPrefix}_blocked_tag_keywords';
   static const String _rememberKey =
       'novel_search_result_record_remember_current_selection';
 
@@ -59,6 +63,7 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
   String selectSort = "date_desc";
   int selectStarNum = 0;
   BookmarkCountFilter bookmarkFilter = BookmarkCountFilter.none;
+  TagKeywordBlockFilter tagBlockFilter = TagKeywordBlockFilter.none;
   bool recordRememberCurrentSelection = false;
   late ApiForceSource futureGet;
   late FutureGet _listFutureGet;
@@ -87,6 +92,9 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
         min: Prefer.getInt(_bookmarkMinKey),
         max: Prefer.getInt(_bookmarkMaxKey),
       );
+      tagBlockFilter = TagKeywordBlockFilter.normalized(
+        Prefer.getStringList(_blockedKeywordsKey) ?? const [],
+      );
     }
   }
 
@@ -103,11 +111,17 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
     } else {
       await Prefer.remove(_bookmarkMaxKey);
     }
+    if (tagBlockFilter.isActive) {
+      await Prefer.setStringList(_blockedKeywordsKey, tagBlockFilter.keywords);
+    } else {
+      await Prefer.remove(_blockedKeywordsKey);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final hasClientFilter = bookmarkFilter.isActive || tagBlockFilter.isActive;
     return Container(
       child: Column(
         children: [
@@ -140,12 +154,10 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
                     _buildStar(),
                     IconButton(
                       icon: Icon(
-                        bookmarkFilter.isActive
+                        hasClientFilter
                             ? Icons.filter_alt
                             : Icons.filter_alt_outlined,
-                        color: bookmarkFilter.isActive
-                            ? colorScheme.primary
-                            : null,
+                        color: hasClientFilter ? colorScheme.primary : null,
                       ),
                       onPressed: () {
                         _buildShowBottomSheet(context);
@@ -156,13 +168,22 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
               ),
             ],
           ),
-          if (bookmarkFilter.isActive)
-            BookmarkCountFilterChip(
-              filter: bookmarkFilter,
+          if (hasClientFilter)
+            ActiveClientFilterBar(
+              bookmarkFilter: bookmarkFilter,
+              tagBlockFilter: tagBlockFilter,
               onTap: () => _buildShowBottomSheet(context),
-              onClear: () {
+              onClearBookmark: () {
                 setState(() {
                   bookmarkFilter = BookmarkCountFilter.none;
+                });
+                if (recordRememberCurrentSelection) {
+                  record();
+                }
+              },
+              onClearTagBlock: () {
+                setState(() {
+                  tagBlockFilter = TagKeywordBlockFilter.none;
                 });
                 if (recordRememberCurrentSelection) {
                   record();
@@ -172,9 +193,15 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
           Expanded(
             child: NovelLightingList(
               futureGet: _listFutureGet,
-              filterKey: bookmarkFilter,
-              autoFetchWhenFiltered: bookmarkFilter.isActive,
-              filter: (novel) => bookmarkFilter.matches(novel.totalBookmarks),
+              filterKey: (bookmarkFilter, tagBlockFilter),
+              autoFetchWhenFiltered: hasClientFilter,
+              filter: (novel) =>
+                  bookmarkFilter.matches(novel.totalBookmarks) &&
+                  tagBlockFilter.allowsTags(
+                    novel.tags.map(
+                      (t) => (name: t.name, translatedName: t.translatedName),
+                    ),
+                  ),
             ),
           ),
         ],
@@ -308,11 +335,13 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
           searchTarget: searchTarget,
           selectSort: selectSort,
           bookmarkFilter: bookmarkFilter,
+          tagBlockFilter: tagBlockFilter,
           onStateChange:
               ({
                 required String searchTarget,
                 required String selectSort,
                 required BookmarkCountFilter bookmarkFilter,
+                required TagKeywordBlockFilter tagBlockFilter,
                 required bool recordRememberCurrentSelection,
               }) {
                 shouldRefetch =
@@ -322,6 +351,7 @@ class _NovelResultListState extends ConsumerState<NovelResultList> {
                   this.searchTarget = searchTarget;
                   this.selectSort = selectSort;
                   this.bookmarkFilter = bookmarkFilter;
+                  this.tagBlockFilter = tagBlockFilter;
                   this.recordRememberCurrentSelection =
                       recordRememberCurrentSelection;
                 });
@@ -383,10 +413,12 @@ class NovelResultSortWidget extends ConsumerStatefulWidget {
   final String searchTarget;
   final String selectSort;
   final BookmarkCountFilter bookmarkFilter;
+  final TagKeywordBlockFilter tagBlockFilter;
   final Function({
     required String searchTarget,
     required String selectSort,
     required BookmarkCountFilter bookmarkFilter,
+    required TagKeywordBlockFilter tagBlockFilter,
     required bool recordRememberCurrentSelection,
   })
   onStateChange;
@@ -397,6 +429,7 @@ class NovelResultSortWidget extends ConsumerStatefulWidget {
     required this.searchTarget,
     required this.selectSort,
     required this.bookmarkFilter,
+    required this.tagBlockFilter,
     required this.onStateChange,
     required this.onApply,
   });
@@ -424,8 +457,10 @@ class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
   late String searchTarget = widget.searchTarget;
   late String selectSort = widget.selectSort;
   late BookmarkCountFilter bookmarkFilter = widget.bookmarkFilter;
+  late TagKeywordBlockFilter tagBlockFilter = widget.tagBlockFilter;
   late final TextEditingController _minBookmarkController;
   late final TextEditingController _maxBookmarkController;
+  late final TextEditingController _tagKeywordController;
   bool recordRememberCurrentSelection = false;
 
   @override
@@ -437,6 +472,7 @@ class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
     _maxBookmarkController = TextEditingController(
       text: widget.bookmarkFilter.max?.toString() ?? '',
     );
+    _tagKeywordController = TextEditingController();
     recordRememberCurrentSelection = Prefer.getBool(_rememberKey) ?? false;
   }
 
@@ -444,6 +480,7 @@ class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
   void dispose() {
     _minBookmarkController.dispose();
     _maxBookmarkController.dispose();
+    _tagKeywordController.dispose();
     super.dispose();
   }
 
@@ -484,10 +521,13 @@ class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
                                   _maxBookmarkController.text,
                                 ),
                               );
+                          final mergedTagBlockFilter = tagBlockFilter
+                              .addFromInput(_tagKeywordController.text);
                           widget.onStateChange(
                             searchTarget: searchTarget,
                             selectSort: selectSort,
                             bookmarkFilter: normalizedFilter,
+                            tagBlockFilter: mergedTagBlockFilter,
                             recordRememberCurrentSelection:
                                 recordRememberCurrentSelection,
                           );
@@ -563,6 +603,15 @@ class _NovelResultSortWidgetState extends ConsumerState<NovelResultSortWidget> {
                     onChanged: (value) {
                       setState(() {
                         bookmarkFilter = value;
+                      });
+                    },
+                  ),
+                  TagKeywordBlockFilterSection(
+                    filter: tagBlockFilter,
+                    controller: _tagKeywordController,
+                    onChanged: (value) {
+                      setState(() {
+                        tagBlockFilter = value;
                       });
                     },
                   ),
