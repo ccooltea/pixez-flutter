@@ -381,5 +381,11 @@
   "date_preset_6months": "6个月",
   "date_preset_1year": "1年",
   "date_preset_custom": "指定期间",
-  "related_users": "相关画师"
+  "related_users": "相关画师",
+  "bookmark_count_filter": "收藏数过滤",
+  "bookmark_min": "最少收藏",
+  "bookmark_max": "最多收藏",
+  "filtered_loading_more": "正在筛选更多结果（已加载 {count} 项）...",
+  "filtered_no_matching_results": "已加载 {count} 项，暂无符合筛选条件的作品",
+  "load_more": "继续加载更多"
 }

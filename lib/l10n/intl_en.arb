@@ -380,5 +380,29 @@
   "date_preset_6months": "6 months",
   "date_preset_1year": "1 year",
   "date_preset_custom": "Custom range",
-  "related_users": "Related users"
+  "related_users": "Related users",
+  "bookmark_count_filter": "Bookmark count filter",
+  "bookmark_min": "Min",
+  "bookmark_max": "Max",
+  "filtered_loading_more": "Scanning more results ({count} loaded)...",
+  "@filtered_loading_more": {
+    "description": "Message shown while scanning additional search pages for matching bookmarks",
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "30"
+      }
+    }
+  },
+  "filtered_no_matching_results": "No matching works in {count} loaded items",
+  "@filtered_no_matching_results": {
+    "description": "Message shown when loaded pages have no works matching active client-side filters",
+    "placeholders": {
+      "count": {
+        "type": "String",
+        "example": "30"
+      }
+    }
+  },
+  "load_more": "Load more"
 }

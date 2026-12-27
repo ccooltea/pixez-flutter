@@ -29,7 +29,7 @@
         android:name=".PixEz"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="PixEz"
+        android:label="PixEz Custom"
         android:requestLegacyExternalStorage="true">
         <meta-data
             android:name="com.perol.pixez.platform.IS_GOOGLEPLAY"

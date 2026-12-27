@@ -364,5 +364,11 @@
   "date_preset_6months": "6ヶ月",
   "date_preset_1year": "1年",
   "date_preset_custom": "期間指定",
-  "related_users": "関連ユーザー"
+  "related_users": "関連ユーザー",
+  "bookmark_count_filter": "ブックマーク数フィルター",
+  "bookmark_min": "最小",
+  "bookmark_max": "最大",
+  "filtered_loading_more": "条件に合う作品を検索中（{count} 件読み込み済み）...",
+  "filtered_no_matching_results": "{count} 件中、条件に一致する作品はありません",
+  "load_more": "さらに読み込む"
 }

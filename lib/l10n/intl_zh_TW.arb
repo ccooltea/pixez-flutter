@@ -373,5 +373,11 @@
   "date_preset_6months": "6個月",
   "date_preset_1year": "1年",
   "date_preset_custom": "指定期間",
-  "related_users": "相關繪師"
+  "related_users": "相關繪師",
+  "bookmark_count_filter": "收藏數過濾",
+  "bookmark_min": "最少收藏",
+  "bookmark_max": "最多收藏",
+  "filtered_loading_more": "正在篩選更多結果（已載入 {count} 項）...",
+  "filtered_no_matching_results": "已載入 {count} 項，暫無符合篩選條件的作品",
+  "load_more": "繼續載入更多"
 }

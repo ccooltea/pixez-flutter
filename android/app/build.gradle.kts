@@ -59,7 +59,7 @@ val isGooglePlay = dartEnvironmentVariables["IS_GOOGLEPLAY"] as Boolean
 val packageName = if (isGooglePlay) {
     "com.perol.play.pixez"
 } else {
-    "com.perol.pixez"
+    "com.perol.pixez.custom"
 }
 
 android {
@@ -68,6 +68,19 @@ android {
     ndkVersion = "28.2.13676358"
 
     val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().contains("bundle") }
+    val targetPlatformsProp = project.findProperty("target-platform") as String?
+    val requestedAbis = targetPlatformsProp
+        ?.split(",")
+        ?.mapNotNull {
+            when (it.trim()) {
+                "android-arm" -> "armeabi-v7a"
+                "android-arm64" -> "arm64-v8a"
+                "android-x64" -> "x86_64"
+                else -> null
+            }
+        }
+        ?.takeIf { it.isNotEmpty() }
+        ?: listOf("armeabi-v7a", "arm64-v8a", "x86_64")
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -87,7 +100,7 @@ android {
         buildConfigField("boolean", "IS_GOOGLEPLAY", isGooglePlay.toString())
         manifestPlaceholders["pixezIsGooglePlay"] = isGooglePlay
         ndk {
-            abiFilters.addAll(arrayOf("armeabi-v7a", "arm64-v8a", "x86_64"))
+            abiFilters.addAll(requestedAbis)
         }
     }
 
@@ -95,9 +108,9 @@ android {
 
     splits {
         abi {
-            isEnable = !isBuildingBundle
+            isEnable = !isBuildingBundle && requestedAbis.size > 1
             reset()
-            include("armeabi-v7a", "arm64-v8a", "x86_64")
+            include(*requestedAbis.toTypedArray())
             isUniversalApk = true
         }
     }

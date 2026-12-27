@@ -52,6 +52,8 @@ class LightingList extends ConsumerStatefulWidget {
   final String? portal;
   final bool? ai;
   final bool Function(Illusts)? filter;
+  final Object? filterKey;
+  final bool autoFetchWhenFiltered;
 
   const LightingList({
     Key? key,
@@ -62,6 +64,8 @@ class LightingList extends ConsumerStatefulWidget {
     this.portal,
     this.ai,
     this.filter,
+    this.filterKey,
+    this.autoFetchWhenFiltered = false,
   }) : super(key: key);
 
   @override
@@ -69,10 +73,20 @@ class LightingList extends ConsumerStatefulWidget {
 }
 
 class _LightingListState extends ConsumerState<LightingList> {
+  static const int _minFilteredItemsToFill = 6;
+  static const int _loadMoreTargetDelta = 4;
+  static const int _maxAutoFetchPagesPerBurst = 8;
+  static const Duration _autoFetchStepDelay = Duration(milliseconds: 150);
+
   late final String _tag = '${identityHashCode(this)}';
   late bool _isNested;
   late ScrollController _scrollController;
   late bool _ai;
+  int _autoFetchEpoch = 0;
+  int? _runningAutoFetchEpoch;
+  Future<void>? _autoFetchTask;
+
+  bool get _isAutoFetching => _runningAutoFetchEpoch == _autoFetchEpoch;
 
   LightingStore get _store => ref.read(lightingStoreProvider(_tag).notifier);
   LightingState get _storeState => ref.read(lightingStoreProvider(_tag));
@@ -82,16 +96,34 @@ class _LightingListState extends ConsumerState<LightingList> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source != widget.source) {
       _updateSource();
+    } else if (oldWidget.filterKey != widget.filterKey ||
+        oldWidget.autoFetchWhenFiltered != widget.autoFetchWhenFiltered) {
+      _autoFetchEpoch++;
+      if (widget.autoFetchWhenFiltered &&
+          widget.filter != null &&
+          _storeState.iStores.isNotEmpty &&
+          !_storeState.refreshing) {
+        Future.microtask(() {
+          if (mounted) {
+            _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+          }
+        });
+      }
     }
   }
 
   _updateSource() async {
-    await _store.update(widget.source);
+    _autoFetchEpoch++;
+    final ok = await _store.update(widget.source);
+    if (!mounted) return;
     if (!_isNested &&
         _storeState.errorMessage == null &&
         !_storeState.iStores.isEmpty &&
         _scrollController.hasClients) {
       _scrollController.position.jumpTo(0.0);
+    }
+    if (ok) {
+      _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
     }
   }
 
@@ -106,16 +138,153 @@ class _LightingListState extends ConsumerState<LightingList> {
     );
     super.initState();
     _store.easyRefreshController = _refreshController;
-    Future.microtask(() => _store.bind(widget.source, portal: widget.portal));
+    Future.microtask(() async {
+      final ok = await _store.bind(widget.source, portal: widget.portal);
+      if (ok && mounted) {
+        _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+      }
+    });
   }
 
   @override
   void dispose() {
+    _autoFetchEpoch++;
     if (widget.scrollController == null) {
       _scrollController.dispose();
     }
     _refreshController.dispose();
     super.dispose();
+  }
+
+  void _ensureFilteredItems({required int targetCount}) {
+    if (!widget.autoFetchWhenFiltered ||
+        widget.filter == null ||
+        !_store.hasMore ||
+        _filteredIllusts(_storeState).length >= targetCount) {
+      return;
+    }
+    final epoch = ++_autoFetchEpoch;
+    final previousTask = _autoFetchTask;
+    _autoFetchTask = () async {
+      if (previousTask != null) {
+        await previousTask;
+      }
+      if (!mounted ||
+          epoch != _autoFetchEpoch ||
+          !widget.autoFetchWhenFiltered ||
+          !_store.hasMore) {
+        return;
+      }
+      if (_filteredIllusts(_storeState).length >= targetCount) {
+        return;
+      }
+      setState(() {
+        _runningAutoFetchEpoch = epoch;
+      });
+      try {
+        var pagesFetched = 0;
+        while (pagesFetched < _maxAutoFetchPagesPerBurst &&
+            mounted &&
+            epoch == _autoFetchEpoch &&
+            widget.autoFetchWhenFiltered &&
+            _store.hasMore &&
+            _filteredIllusts(_storeState).length < targetCount) {
+          pagesFetched++;
+          final ok = await _store.fetchNext(finishEasyRefresh: false);
+          if (!ok) {
+            break;
+          }
+          if (mounted &&
+              epoch == _autoFetchEpoch &&
+              widget.autoFetchWhenFiltered &&
+              _store.hasMore &&
+              _filteredIllusts(_storeState).length < targetCount) {
+            await Future.delayed(_autoFetchStepDelay);
+          }
+        }
+      } finally {
+        if (mounted && _runningAutoFetchEpoch == epoch) {
+          setState(() {
+            _runningAutoFetchEpoch = null;
+          });
+        }
+      }
+    }();
+  }
+
+  Future<void> _handleRefresh() async {
+    _autoFetchEpoch++;
+    final ok = await _store.fetch(force: true);
+    if (ok && mounted) {
+      _ensureFilteredItems(targetCount: _minFilteredItemsToFill);
+    }
+  }
+
+  Future<void> _handleLoadMore() async {
+    if (!widget.autoFetchWhenFiltered || widget.filter == null) {
+      await _store.fetchNext();
+      return;
+    }
+    final beforeCount = _filteredIllusts(_storeState).length;
+    final targetCount = beforeCount + _loadMoreTargetDelta;
+    final epoch = ++_autoFetchEpoch;
+    final previousTask = _autoFetchTask;
+    final task = () async {
+      if (previousTask != null) {
+        await previousTask;
+      }
+      if (!mounted) return;
+      if (epoch != _autoFetchEpoch) {
+        _refreshController.finishLoad(IndicatorResult.success);
+        return;
+      }
+      if (!_store.hasMore) {
+        _refreshController.finishLoad(IndicatorResult.noMore);
+        return;
+      }
+      setState(() {
+        _runningAutoFetchEpoch = epoch;
+      });
+      var ok = true;
+      try {
+        var pagesFetched = 0;
+        while (pagesFetched < _maxAutoFetchPagesPerBurst &&
+            mounted &&
+            epoch == _autoFetchEpoch &&
+            widget.autoFetchWhenFiltered &&
+            _store.hasMore &&
+            _filteredIllusts(_storeState).length < targetCount) {
+          pagesFetched++;
+          ok = await _store.fetchNext(finishEasyRefresh: false);
+          if (!ok) {
+            break;
+          }
+          if (mounted &&
+              epoch == _autoFetchEpoch &&
+              widget.autoFetchWhenFiltered &&
+              _store.hasMore &&
+              _filteredIllusts(_storeState).length < targetCount) {
+            await Future.delayed(_autoFetchStepDelay);
+          }
+        }
+      } finally {
+        if (mounted && _runningAutoFetchEpoch == epoch) {
+          setState(() {
+            _runningAutoFetchEpoch = null;
+          });
+        }
+      }
+      if (!mounted) return;
+      if (!ok) {
+        _refreshController.finishLoad(IndicatorResult.fail);
+      } else if (!_store.hasMore) {
+        _refreshController.finishLoad(IndicatorResult.noMore);
+      } else {
+        _refreshController.finishLoad(IndicatorResult.success);
+      }
+    }();
+    _autoFetchTask = task;
+    await task;
   }
 
   bool backToTopVisible = false;
@@ -149,27 +318,45 @@ class _LightingListState extends ConsumerState<LightingList> {
         }
         return true;
       },
-      child: EasyRefresh.builder(
-        controller: _refreshController,
-        header: PixezDefault.header(context),
-        footer: PixezDefault.footer(context),
-        scrollController: _scrollController,
-        onRefresh: () {
-          _store.fetch(force: true);
-        },
-        onLoad: () {
-          _store.fetchNext();
-        },
-        childBuilder: (context, physics) => WaterfallFlow.builder(
-          physics: physics,
-          controller: widget.isNested ?? false ? null : _scrollController,
-          padding: EdgeInsets.all(5.0),
-          itemCount: illusts.length,
-          itemBuilder: (context, index) {
-            return _buildItem(illusts, index);
-          },
-          gridDelegate: _buildGridDelegate(),
-        ),
+      child: Stack(
+        children: [
+          EasyRefresh.builder(
+            controller: _refreshController,
+            header: PixezDefault.header(context),
+            footer: PixezDefault.footer(context),
+            scrollController: _scrollController,
+            onRefresh: _handleRefresh,
+            onLoad: _handleLoadMore,
+            childBuilder: (context, physics) {
+              if (illusts.isEmpty && widget.autoFetchWhenFiltered) {
+                return ListView(
+                  physics: physics,
+                  controller: widget.isNested ?? false
+                      ? null
+                      : _scrollController,
+                  children: [_buildFilteredEmptyContent(context, state)],
+                );
+              }
+              return WaterfallFlow.builder(
+                physics: physics,
+                controller: widget.isNested ?? false ? null : _scrollController,
+                padding: EdgeInsets.all(5.0),
+                itemCount: illusts.length,
+                itemBuilder: (context, index) {
+                  return _buildItem(illusts, index);
+                },
+                gridDelegate: _buildGridDelegate(),
+              );
+            },
+          ),
+          if (_isAutoFetching && illusts.isNotEmpty)
+            const Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+        ],
       ),
     );
   }
@@ -182,6 +369,48 @@ class _LightingListState extends ConsumerState<LightingList> {
       }
       return true;
     }).toList();
+  }
+
+  Widget _buildFilteredEmptyContent(
+    BuildContext context,
+    LightingState state,
+  ) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 64.0, horizontal: 24.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: _isAutoFetching
+              ? [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16.0),
+                  Text(
+                    I18n.of(
+                      context,
+                    ).filtered_loading_more('${state.iStores.length}'),
+                    textAlign: TextAlign.center,
+                  ),
+                ]
+              : [
+                  Text(
+                    I18n.of(
+                      context,
+                    ).filtered_no_matching_results('${state.iStores.length}'),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (_store.hasMore) ...[
+                    const SizedBox(height: 16.0),
+                    OutlinedButton(
+                      onPressed: () => _ensureFilteredItems(
+                        targetCount: _minFilteredItemsToFill,
+                      ),
+                      child: Text(I18n.of(context).load_more),
+                    ),
+                  ],
+                ],
+        ),
+      ),
+    );
   }
 
   Widget _buildContent(context, LightingState state) {
@@ -250,12 +479,8 @@ class _LightingListState extends ConsumerState<LightingList> {
           context,
           position: IndicatorPosition.locator,
         ),
-        onRefresh: () {
-          _store.fetch(force: true);
-        },
-        onLoad: () {
-          _store.fetchNext();
-        },
+        onRefresh: _handleRefresh,
+        onLoad: _handleLoadMore,
         childBuilder: ((context, physics) {
           return CustomScrollView(
             physics: physics,

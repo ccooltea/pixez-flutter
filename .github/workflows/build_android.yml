@@ -1,0 +1,165 @@
+name: Build Android
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android (arm64-v8a)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup mise (Flutter)
+        uses: jdx/mise-action@v5
+
+      - name: Setup Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: aarch64-linux-android
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config
+
+      - name: Setup Android SDK & NDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME:-}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" --install "platforms;android-37" "ndk;28.2.13676358"
+          NDK_PATH="${ANDROID_HOME}/ndk/28.2.13676358"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK_PATH" >> "$GITHUB_ENV"
+
+      - name: Restore Flutter dependencies
+        run: flutter pub get --no-example --enforce-lockfile
+
+      - name: Generate localization files
+        run: flutter gen-l10n
+
+      - name: Restore rhttp dependencies
+        working-directory: plugins/rhttp/rhttp
+        run: flutter pub get
+
+      - name: Generate code (rhttp)
+        working-directory: plugins/rhttp/rhttp
+        run: dart run build_runner build
+
+      - name: Generate code (PixEz)
+        run: dart run build_runner build
+
+      - name: Pre-fetch Rust crate metadata
+        working-directory: plugins/rhttp/rhttp/rust
+        run: cargo metadata --format-version 1 > /dev/null
+
+      - name: Analyze modified Dart files
+        run: |
+          flutter analyze --no-fatal-infos --no-fatal-warnings \
+            lib/page/search/bookmark_count_filter.dart \
+            lib/page/search/result_illust_list.dart \
+            lib/lighting/lighting_page.dart \
+            lib/lighting/lighting_store.dart \
+            test/bookmark_count_filter_test.dart
+
+      - name: Configure Android signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Using repository secret keystore for signing."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release.jks
+            STORE_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret found; generating self-signed PKCS12 keystore."
+            STORE_PASS="pixez-ci-keystore"
+            KEY_ALIAS="pixez"
+            KEY_PASS="pixez-ci-keystore"
+            rm -f android/app/release.jks
+            keytool -genkeypair -v \
+              -storetype PKCS12 \
+              -keystore android/app/release.jks \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=PixEz Custom Build, O=PixEz Fork, C=US"
+          fi
+          cat > android/key.properties <<EOF
+          storePassword=$STORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=release.jks
+          EOF
+
+      - name: Build Android APK (arm64-v8a release)
+        run: flutter build apk --release --no-pub --target-platform android-arm64
+
+      - name: Stage and verify APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            APK_SRC="$(ls build/app/outputs/flutter-apk/*arm64*release.apk 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "ERROR: Built APK not found under build/app/outputs/flutter-apk/:"
+            ls -la build/app/outputs/flutter-apk/ || true
+            exit 1
+          fi
+          cp "$APK_SRC" dist/pixez-android-arm64-v8a-release.apk
+          ls -lh dist/pixez-android-arm64-v8a-release.apk
+          SHA256="$(sha256sum dist/pixez-android-arm64-v8a-release.apk | awk '{print $1}')"
+          echo "APK_SHA256=$SHA256" >> "$GITHUB_ENV"
+          echo "SHA256: $SHA256"
+          APKSIGNER="$(ls -1 "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs dist/pixez-android-arm64-v8a-release.apk
+          fi
+
+      - name: Upload APK artifact
+        id: apk-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixez-android-arm64-v8a-release.apk
+          path: dist/pixez-android-arm64-v8a-release.apk
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Write build summary
+        if: ${{ !cancelled() && steps.apk-artifact.conclusion == 'success' }}
+        run: |
+          {
+            echo '### Android 14 Build Success (arm64-v8a)'
+            echo ''
+            echo '| File | SHA256 |'
+            echo '| :- | :-: |'
+            echo "| [pixez-android-arm64-v8a-release.apk](${{ steps.apk-artifact.outputs.artifact-url }}) | \`${{ env.APK_SHA256 }}\` |"
+            echo ''
+            echo '- **Target ABI:** `arm64-v8a`'
+            echo '- **Package ID:** `com.perol.pixez.custom`'
+            echo '- **Note:** Uses an independent package ID and app label (`PixEz Custom`), so it installs alongside official PixEz (`com.perol.pixez`) without affecting existing data.'
+          } >> "$GITHUB_STEP_SUMMARY"

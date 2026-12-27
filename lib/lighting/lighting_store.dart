@@ -162,7 +162,9 @@ class LightingStore extends _$LightingStore {
     return fetch();
   }
 
-  Future<bool> fetchNext() async {
+  bool get hasMore => nextUrl != null && nextUrl!.isNotEmpty;
+
+  Future<bool> fetchNext({bool finishEasyRefresh = true}) async {
     if (_lock) return false;
     _lock = true;
     state = state.copyWith(errorMessage: null);
@@ -178,14 +180,20 @@ class LightingStore extends _$LightingStore {
           map = map.where((element) => !iterable.contains(element.id)).toList();
         }
         state = state.copyWith(iStores: [...state.iStores, ...map]);
-        easyRefreshController?.finishLoad(IndicatorResult.success);
+        if (finishEasyRefresh) {
+          easyRefreshController?.finishLoad(IndicatorResult.success);
+        }
       } else {
-        easyRefreshController?.finishLoad(IndicatorResult.noMore);
+        if (finishEasyRefresh) {
+          easyRefreshController?.finishLoad(IndicatorResult.noMore);
+        }
       }
       return true;
     } catch (e) {
       if (!ref.mounted) return false;
-      easyRefreshController?.finishLoad(IndicatorResult.fail);
+      if (finishEasyRefresh) {
+        easyRefreshController?.finishLoad(IndicatorResult.fail);
+      }
       return false;
     } finally {
       _lock = false;
