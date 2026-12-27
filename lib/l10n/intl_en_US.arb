@@ -408,5 +408,9 @@
   "load_more": "Load more",
   "tag_keyword_block_filter": "Block tag keywords",
   "tag_keyword_block_hint": "Keywords separated by space or comma",
-  "tag_keyword_block_chip": "Blocked"
+  "tag_keyword_block_chip": "Blocked",
+  "text_length_filter": "Character count filter",
+  "text_length_min": "Min chars",
+  "text_length_max": "Max chars",
+  "text_length_chip": "Chars"
 }

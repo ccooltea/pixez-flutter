@@ -389,5 +389,9 @@
   "load_more": "继续加载更多",
   "tag_keyword_block_filter": "标签关键词屏蔽",
   "tag_keyword_block_hint": "输入关键词（支持空格或逗号分隔）",
-  "tag_keyword_block_chip": "屏蔽"
+  "tag_keyword_block_chip": "屏蔽",
+  "text_length_filter": "字数过滤",
+  "text_length_min": "最少字数",
+  "text_length_max": "最多字数",
+  "text_length_chip": "字数"
 }

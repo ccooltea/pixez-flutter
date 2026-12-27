@@ -373,5 +373,9 @@
   "load_more": "さらに読み込む",
   "tag_keyword_block_filter": "タグキーワード除外",
   "tag_keyword_block_hint": "キーワードを入力（スペース・カンマ区切り）",
-  "tag_keyword_block_chip": "除外"
+  "tag_keyword_block_chip": "除外",
+  "text_length_filter": "文字数フィルター",
+  "text_length_min": "最小文字数",
+  "text_length_max": "最大文字数",
+  "text_length_chip": "文字数"
 }

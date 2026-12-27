@@ -382,5 +382,9 @@
   "load_more": "繼續載入更多",
   "tag_keyword_block_filter": "標籤關鍵字封鎖",
   "tag_keyword_block_hint": "輸入關鍵字（支援空格或逗號分隔）",
-  "tag_keyword_block_chip": "封鎖"
+  "tag_keyword_block_chip": "封鎖",
+  "text_length_filter": "字數過濾",
+  "text_length_min": "最少字數",
+  "text_length_max": "最多字數",
+  "text_length_chip": "字數"
 }

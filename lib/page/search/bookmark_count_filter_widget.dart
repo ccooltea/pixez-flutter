@@ -67,6 +67,7 @@ class BookmarkCountFilterChip extends StatelessWidget {
 class ActiveClientFilterBar extends StatelessWidget {
   final BookmarkCountFilter bookmarkFilter;
   final TagKeywordBlockFilter tagBlockFilter;
+  final List<Widget> extraChips;
   final VoidCallback onTap;
   final VoidCallback onClearBookmark;
   final VoidCallback onClearTagBlock;
@@ -76,6 +77,7 @@ class ActiveClientFilterBar extends StatelessWidget {
     super.key,
     required this.bookmarkFilter,
     required this.tagBlockFilter,
+    this.extraChips = const [],
     required this.onTap,
     required this.onClearBookmark,
     required this.onClearTagBlock,
@@ -84,7 +86,9 @@ class ActiveClientFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!bookmarkFilter.isActive && !tagBlockFilter.isActive) {
+    if (!bookmarkFilter.isActive &&
+        !tagBlockFilter.isActive &&
+        extraChips.isEmpty) {
       return const SizedBox.shrink();
     }
     return Align(
@@ -101,6 +105,7 @@ class ActiveClientFilterBar extends StatelessWidget {
                 onTap: onTap,
                 onClear: onClearBookmark,
               ),
+            ...extraChips,
             if (tagBlockFilter.isActive)
               TagKeywordBlockFilterChip(
                 filter: tagBlockFilter,
